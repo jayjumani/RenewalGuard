@@ -10,12 +10,41 @@ Use Node 20.20 or newer and npm. From the repository root, run the following com
 
 ```sh
 npm ci
-npm run dev -- --hostname 127.0.0.1
+npm run dev
 ```
 
 Open [RenewalGuard](http://127.0.0.1:3000). Press Command-K or Ctrl-K to search across subscriptions. Use the subscription name or the row menu to view, edit, or delete a record.
 
 When `DATABASE_URL` is unset, the server starts PGlite, an embedded PostgreSQL engine. The first request creates the schema and loads 34 sample subscriptions. The database persists in the ignored `.renewalguard/` directory. Run one server process per local data directory. Set `RENEWALGUARD_DATA_DIR` to a new empty directory to create another demo without changing the existing one.
+
+## Local read-only HTTP bridge
+
+Only the Next.js application opens `.renewalguard/`. A separate client such as a future MCP server should call the URLs below with the bridge token. Give it no database credentials, data directory or imports from `src/server`.
+
+`npm run dev` listens on `127.0.0.1`. Keep it on loopback without a proxy or tunnel. The bridge rejects requests outside development and requires a dedicated server-side `RENEWALGUARD_BRIDGE_TOKEN`. For a fresh checkout, run this once before starting Next.js. It creates a private, Git-ignored file and refuses to overwrite an existing one.
+
+```sh
+node -e 'require("node:fs").writeFileSync(".env.development.local", "RENEWALGUARD_BRIDGE_TOKEN=" + require("node:crypto").randomBytes(32).toString("hex") + "\n", { flag: "wx", mode: 0o600 })'
+```
+
+If the file already exists, keep the existing token or add the missing variable with the output of `openssl rand -hex 32`. Keep the token out of URLs, logs and browser code. Send it in the `Authorization: Bearer <token>` header. To check the connection from another terminal in the project directory, run the following command.
+
+```sh
+node --env-file=.env.development.local -e 'fetch("http://127.0.0.1:3000/api/internal/dashboard", { headers: { Authorization: "Bearer " + process.env.RENEWALGUARD_BRIDGE_TOKEN } }).then(r => r.json()).then(console.log)'
+```
+
+| GET path | Returned data and optional query parameters |
+| --- | --- |
+| `/api/internal/dashboard` | Active count, monthly and annual USD spend, upcoming renewal count, changes and 12 months of trends |
+| `/api/internal/subscriptions` | `items`, `total`, `page` and `pageSize` with the filters below |
+| `/api/internal/subscriptions/{id}` | One subscription by UUID |
+| `/api/internal/renewals` | Upcoming subscriptions, count, amount due in USD and review count. `days` ranges from 0 to 365 and defaults to 30, inclusive of today and the last day |
+| `/api/internal/departments` | Department IDs and names, active counts, monthly and annual USD spend and percentage shares |
+| `/api/internal/activity` | Newest snapshots first with name, action, actor, UTC timestamp, status, decision and charge details. Optional `subscriptionId` UUID and `limit` from 1 to 100, default 20 |
+
+Subscription filters combine using AND. Use `search` for case-insensitive literal matches in either name or vendor, or `name` and `vendor` to narrow each field. Use `department` for the exact department name ignoring case, or `departmentId` for its UUID. Valid `status` values are `Active`, `Trial`, `Paused` and `Cancelled`. Valid `decision` values are `Keep`, `Review` and `Cancel`. Set `sortBy` to `name` (default) or `renewalDate` and `sortOrder` to `asc` (default) or `desc`. Pages start at 1. The default `pageSize` is 25 with a maximum of 100.
+
+Responses use `{"ok":true,"data":...}` for success and `{"ok":false,"error":{"code":"...","message":"..."}}` for errors. Invalid, repeated or unknown parameters return 400. Missing or invalid credentials return 401. Disabled or missing resources return 404. Unsupported methods return 405. Internal failures return a generic 500.
 
 ## Connect Supabase PostgreSQL
 
@@ -29,6 +58,7 @@ When `DATABASE_URL` is unset, the server starts PGlite, an embedded PostgreSQL e
 ## Implementation
 
 - [Subscription service](src/server/subscriptions.ts) exposes create, list, get, update, delete, and renewal summary functions without a Next.js dependency. The service uses parameterized SQL and shared input validation.
+- [Reporting services](src/server/reports.ts) share dashboard calculations and activity queries with the application. [Filters](src/server/filters.ts) validate inputs with Zod. The [HTTP guard](src/server/internal-http.ts) checks access before invoking a service.
 - [Database adapter](src/server/database.ts) selects postgres.js for Supabase or PGlite for the local demo.
 - [Server Actions](src/app/actions.ts) call the service and refresh the interface after mutations.
 - [Metrics](src/lib/metrics.ts) calculates recurring cost, department totals, historical trends, and renewal windows. The chart replays activity records so later edits and deletions preserve prior months.
@@ -46,6 +76,6 @@ npm test
 npm run build
 ```
 
-Tests use a fresh, temporary PostgreSQL directory and ignore the configured database URL. They check the seed, persistence across database restarts, CRUD, activity history, currency and cycle normalization, and date boundaries.
+Tests use temporary directories or in-memory PGlite instances and ignore the configured database URL. They check the seed, persistence across database restarts, CRUD, reporting, filtering, date boundaries and authenticated HTTP access.
 
 Vendor marks are from [SVG Logos](https://github.com/gilbarbara/logos) via Iconify. Inter is served locally through Fontsource.

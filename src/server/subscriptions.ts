@@ -10,6 +10,7 @@ import {
 } from "../lib/model";
 import { calculateOverview, calculateRenewalSummary } from "../lib/metrics";
 import { query } from "./database";
+import { subscriptionFilters, type SubscriptionFilters } from "./filters";
 
 const fields =
   'id, name, vendor, category, department_id as "departmentId", owner, amount::float8 as amount, currency, billing_cycle as "billingCycle", renewal_date::text as "renewalDate", status, decision, notes';
@@ -33,8 +34,57 @@ function values(input: SubscriptionInput) {
   ];
 }
 
-export function listSubscriptions() {
-  return query<Subscription>("select " + fields + " from subscriptions order by lower(name), id");
+export type SubscriptionPage = {
+  items: Subscription[];
+  total: number;
+  page: number;
+  pageSize: number;
+};
+
+// The workspace needs the complete list for its existing calculations. Passing
+// a filter object (even {}) always requests a bounded page, including its total.
+export function listSubscriptions(): Promise<Subscription[]>;
+export function listSubscriptions(input: SubscriptionFilters): Promise<SubscriptionPage>;
+export async function listSubscriptions(input?: SubscriptionFilters) {
+  if (input === undefined) {
+    return query<Subscription>("select " + fields + " from subscriptions order by lower(name), id");
+  }
+
+  const filters = subscriptionFilters.parse(input);
+  const { page, pageSize } = filters;
+  const params: string[] = [];
+  const bind = (value: string) => "$" + params.push(value);
+  const predicates: string[] = [];
+  // Literal substring search keeps % and _ in vendor names meaningful.
+  if (filters.search) {
+    const term = bind(filters.search);
+    predicates.push(
+      `(strpos(lower(name), lower(${term})) > 0 or strpos(lower(vendor), lower(${term})) > 0)`,
+    );
+  }
+  if (filters.name) predicates.push(`strpos(lower(name), lower(${bind(filters.name)})) > 0`);
+  if (filters.vendor) predicates.push(`strpos(lower(vendor), lower(${bind(filters.vendor)})) > 0`);
+  if (filters.departmentId) predicates.push("department_id = " + bind(filters.departmentId));
+  if (filters.department) {
+    predicates.push(
+      `department_id in (select id from departments where lower(name) = lower(${bind(filters.department)}))`,
+    );
+  }
+  if (filters.status) predicates.push("status = " + bind(filters.status));
+  if (filters.decision) predicates.push("decision = " + bind(filters.decision));
+
+  const where = predicates.length ? " where " + predicates.join(" and ") : "";
+  const sort = filters.sortBy === "renewalDate" ? "renewal_date" : "lower(name)";
+  const direction = filters.sortOrder === "asc" ? "asc" : "desc";
+  const [items, [count]] = await Promise.all([
+    query<Subscription>(
+      `select ${fields} from subscriptions${where} order by ${sort} ${direction}, id
+       limit $${params.length + 1} offset $${params.length + 2}`,
+      [...params, pageSize, (page - 1) * pageSize],
+    ),
+    query<{ total: number }>(`select count(*)::int as total from subscriptions${where}`, params),
+  ]);
+  return { items, total: count.total, page, pageSize };
 }
 
 export async function getSubscription(id: string) {
@@ -97,22 +147,41 @@ export async function updateProfile(input: Profile) {
   ]);
 }
 
-export async function getWorkspace() {
-  const [subscriptions, departments, [profile], activity] = await Promise.all([
+// The trend calculation requires the full event stream. History requests
+// can narrow this same query to recent events for one subscription.
+export function listActivityLogs(subscriptionId?: string, limit?: number) {
+  const params: (string | number)[] = [];
+  const where = subscriptionId ? " where a.subscription_id = $" + params.push(subscriptionId) : "";
+  const bound = limit !== undefined ? " limit $" + params.push(limit) : "";
+  return query<Activity>(
+    `select a.id::text, a.subscription_id as "subscriptionId", a.subscription_name as name,
+            a.action, a.decision, a.amount::float8 as amount, a.currency,
+            a.billing_cycle as "billingCycle", a.status, p.full_name as actor,
+            to_char(a.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "createdAt"
+       from activity_logs a join profiles p on p.id = a.profile_id${where}
+      order by a.created_at desc, a.id desc${bound}`,
+    params,
+  );
+}
+
+export async function getOverviewData() {
+  const [subscriptions, departments, activity] = await Promise.all([
     listSubscriptions(),
     listDepartments(),
-    query<Profile>('select full_name as "fullName",email,workspace from profiles where id=' + admin),
-    query<Activity>(
-      'select a.id::text, subscription_id as "subscriptionId", subscription_name as name, ' +
-        'action, decision, amount::float8 as amount, currency, billing_cycle as "billingCycle", status, ' +
-        'p.full_name as actor, to_char(a.created_at at time zone \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"\') as "createdAt" ' +
-        "from activity_logs a join profiles p on p.id=a.profile_id order by a.created_at desc, a.id desc",
-    ),
+    listActivityLogs(),
   ]);
   const now = new Date().toISOString();
   const today = now.slice(0, 10);
   const overview = calculateOverview(subscriptions, departments, activity, today);
-  return { now, today, subscriptions, departments, profile, activity, overview };
+  return { now, today, subscriptions, departments, activity, overview };
+}
+
+export async function getWorkspace() {
+  const [data, [profile]] = await Promise.all([
+    getOverviewData(),
+    query<Profile>('select full_name as "fullName",email,workspace from profiles where id=' + admin),
+  ]);
+  return { ...data, profile };
 }
 
 export type Workspace = Awaited<ReturnType<typeof getWorkspace>>;

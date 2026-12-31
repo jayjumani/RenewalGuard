@@ -56,31 +56,39 @@ export function monthlyHistory(logs: Activity[], today: string) {
   });
 }
 
-export function calculateOverview(
-  subscriptions: Subscription[],
-  departments: Department[],
-  logs: Activity[],
-  today: string,
-) {
+export function calculateSpending(subscriptions: Subscription[], departments: Department[]) {
   const active = subscriptions.filter((s) => s.status === "Active");
   const monthly = active.reduce((sum, item) => sum + monthlyUSD(item), 0);
   const breakdown = departments
     .map((d) => {
       const members = active.filter((s) => s.departmentId === d.id);
       const amount = members.reduce((sum, item) => sum + monthlyUSD(item), 0);
-      return { ...d, amount, count: members.length };
+      return {
+        ...d,
+        amount,
+        count: members.length,
+        annual: amount * 12,
+        percentage: monthly ? (amount / monthly) * 100 : 0,
+      };
     })
     .sort((a, b) => b.amount - a.amount);
+  return { active: active.length, monthly, annual: monthly * 12, breakdown };
+}
+
+export function calculateOverview(
+  subscriptions: Subscription[],
+  departments: Department[],
+  logs: Activity[],
+  today: string,
+) {
+  const spending = calculateSpending(subscriptions, departments);
   const history = monthlyHistory(logs, today);
   const previous = history[history.length - 2];
   return {
-    active: active.length,
-    monthly,
-    annual: monthly * 12,
-    breakdown,
+    ...spending,
     history,
-    activeChange: active.length - previous.active,
-    change: previous.amount ? (monthly / previous.amount - 1) * 100 : null,
+    activeChange: spending.active - previous.active,
+    change: previous.amount ? (spending.monthly / previous.amount - 1) * 100 : null,
     renewals: calculateRenewalSummary(subscriptions, today),
   };
 }
