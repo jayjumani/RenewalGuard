@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, beforeEach, after } from "node:test";
 import { GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS } from "../src/app/api/internal/[...path]/route";
-import { internalRead } from "../src/server/internal-http";
+import { internalRequest } from "../src/server/internal-http";
 import { closeDatabase } from "../src/server/database";
 import { createSubscription, listSubscriptions } from "../src/server/subscriptions";
 
@@ -30,8 +30,13 @@ async function request(
   status: number,
   headers: Record<string, string> = auth,
   method: keyof typeof methods = "GET",
+  payload?: unknown,
 ) {
-  const req = new Request("http://127.0.0.1:3000/api/internal/" + path, { headers, method });
+  const req = new Request("http://127.0.0.1:3000/api/internal/" + path, {
+    headers,
+    method,
+    body: JSON.stringify(payload),
+  });
   const res = await methods[method](req, {
     params: Promise.resolve({ path: path.split("?")[0].split("/") }),
   });
@@ -83,8 +88,9 @@ test("denies production, non-local traffic, proxy chains and browser origins", a
     { origin: "http://localhost:3000" },
   ];
   for (const headers of rejectedHeaders) await request("dashboard", 404, { ...auth, ...headers });
-  const remote = await internalRead(
+  const remote = await internalRequest(
     new Request("http://example.org/api/internal/dashboard", { headers: auth }),
+    ["GET"],
     async () => assert.fail(),
   );
   assert.equal(remote.status, 404);
@@ -125,12 +131,15 @@ test("rejects invalid, duplicate and unsupported inputs and unknown routes", asy
   await request("unlisted", 404);
 });
 
-test("only GET is supported and errors never return private details", async () => {
+test("only allowlisted methods are supported and errors never return private details", async () => {
   for (const method of ["POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"] as const) {
-    await request("subscriptions", 405, auth, method);
+    await request("dashboard", 405, auth, method);
   }
-  const response = await internalRead(
+  await request("subscriptions", 405, auth, "DELETE");
+  await request("subscriptions/" + randomUUID(), 405, auth, "DELETE");
+  const response = await internalRequest(
     new Request("http://localhost:3000/api/internal/dashboard", { headers: auth }),
+    ["GET"],
     async () => {
       throw new Error("database connection failed: private diagnostic");
     },
@@ -174,4 +183,41 @@ test("handler reads a service write after reopening an isolated persistent datab
   assert.deepEqual(await request("subscriptions/" + created.id, 200), created);
   const activity = await request("activity?subscriptionId=" + created.id, 200);
   assert.equal(activity[0].action, "created");
+});
+
+test("authorized writes validate input, preserve concurrent edits and persist a single event per change", async () => {
+  const [sample] = await listSubscriptions();
+  const input = { ...sample, name: "Temporary API fixture", amount: 15 };
+  const { id, ...fields } = input;
+  const headers = {
+    ...auth,
+    "content-type": "application/json",
+    "x-renewalguard-approval": "confirmed",
+  };
+  await request("subscriptions", 401, {}, "POST", fields);
+  await request("subscriptions", 403, auth, "POST", fields);
+  await request("subscriptions/" + id, 403, auth, "PATCH", {});
+  await request("subscriptions", 400, headers, "POST", input);
+  await request("subscriptions", 400, headers, "POST", { ...fields, departmentId: randomUUID() });
+  await request("subscriptions", 400, headers, "POST", { ...fields, amount: -1 });
+  await request("subscriptions", 400, headers, "POST", { ...fields, name: "" });
+  await request("subscriptions", 400, headers, "POST", { ...fields, approved: true });
+  await request("subscriptions?upsert=yes", 400, headers, "POST", fields);
+  const saved = await request("subscriptions", 200, headers, "POST", fields);
+  const path = "subscriptions/" + saved.id;
+  assert.deepEqual(await request(path, 200), saved);
+  for (const changes of [{}, { extra: "bad" }, { id }, { amount: -1 }]) {
+    await request(path, 400, headers, "PATCH", { expected: fields, changes });
+  }
+  const patch = { expected: fields, changes: { amount: 25 } };
+  const updated = await request(path, 200, headers, "PATCH", patch);
+  assert.deepEqual(updated, { ...saved, amount: 25 });
+  await request(path, 409, headers, "PATCH", { ...patch, changes: { name: "Stale change" } });
+  await closeDatabase();
+  assert.deepEqual(await request(path, 200), updated);
+  const logs = await request("activity?subscriptionId=" + saved.id, 200);
+  assert.deepEqual(
+    logs.map((log: { action: string }) => log.action),
+    ["updated", "created"],
+  );
 });

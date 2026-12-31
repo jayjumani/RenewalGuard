@@ -108,16 +108,30 @@ export async function createSubscription(input: SubscriptionInput) {
 }
 
 export class MissingSubscription extends Error {}
+export class StaleSubscription extends Error {}
 
-export async function updateSubscription(id: string, input: SubscriptionInput) {
+export async function updateSubscription(
+  id: string,
+  input: SubscriptionInput,
+  expected?: SubscriptionInput,
+) {
+  // An MCP approval can take time. Compare the approved snapshot in the same
+  // statement as the write so a newer edit can never be overwritten.
+  const guard = expected
+    ? " and (name,vendor,category,department_id,owner,amount,currency,billing_cycle,renewal_date,status,decision,notes)" +
+      " = ($14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)"
+    : "";
   const [subscription] = await query<Subscription>(
     "update subscriptions set (name,vendor,category,department_id,owner,amount,currency,billing_cycle,renewal_date,status,decision,notes) " +
       "= ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12), updated_at=now(), updated_by=" +
       admin +
-      " where id=$13 returning " +
+      " where id=$13" +
+      guard +
+      " returning " +
       fields,
-    [...values(input), z.uuid().parse(id)],
+    [...values(input), z.uuid().parse(id), ...(expected ? values(expected) : [])],
   );
+  if (!subscription && expected) throw new StaleSubscription();
   if (!subscription) throw new MissingSubscription();
   return subscription;
 }

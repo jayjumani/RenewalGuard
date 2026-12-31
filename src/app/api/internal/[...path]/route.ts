@@ -1,12 +1,19 @@
 import { z } from "zod";
-import { internalRead } from "../../../../server/internal-http";
+import { internalRequest } from "../../../../server/internal-http";
+import { bridgeFields, updateRequest } from "../../../../lib/bridge-input";
 import {
   getActivityHistory,
   getDashboardSummary,
   getDepartmentSpending,
   getUpcomingRenewals,
 } from "../../../../server/reports";
-import { getSubscription, listSubscriptions } from "../../../../server/subscriptions";
+import {
+  createSubscription,
+  getSubscription,
+  listSubscriptions,
+  listDepartments,
+  updateSubscription,
+} from "../../../../server/subscriptions";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,8 +23,22 @@ const noFilters = z.strictObject({});
 // One allowlist keeps every bridge path, including unsupported requests,
 // behind the same authentication, validation and JSON error handling.
 async function handle(request: Request, context: RouteContext<"/api/internal/[...path]">) {
-  return internalRead(request, async (filters) => {
-    const { path } = await context.params;
+  const { path } = await context.params;
+  const allowed = ["GET"];
+  if (path[0] === "subscriptions") {
+    if (path.length === 1) allowed.push("POST");
+    if (path.length === 2) allowed.push("PATCH");
+  }
+  return internalRequest(request, allowed, async (filters, body) => {
+    if (request.method !== "GET") {
+      const patch = request.method === "PATCH" ? updateRequest.parse(body) : null;
+      const input = bridgeFields.parse(patch ? { ...patch.expected, ...patch.changes } : body);
+      const departments = await listDepartments();
+      z.literal(departments.map((d) => d.id)).parse(input.departmentId);
+      return patch
+        ? updateSubscription(z.uuid().parse(path[1]), input, patch.expected)
+        : createSubscription(input);
+    }
     if (path.length === 2 && path[0] === "subscriptions") {
       noFilters.parse(filters);
       return getSubscription(path[1]);

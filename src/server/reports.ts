@@ -10,7 +10,7 @@ import {
 } from "./subscriptions";
 
 export async function getDashboardSummary() {
-  const { today, overview } = await getOverviewData();
+  const { today, overview, subscriptions } = await getOverviewData();
   return {
     asOf: today,
     currency: "USD",
@@ -18,6 +18,9 @@ export async function getDashboardSummary() {
     monthlyExpenditure: overview.monthly,
     annualExpenditure: overview.annual,
     upcomingRenewals: overview.renewals.upcoming.length,
+    upcomingRenewalCharges: overview.renewals.due,
+    upcomingRequiringReview: overview.renewals.review,
+    subscriptionsRequiringReview: subscriptions.filter((s) => s.decision === "Review").length,
     activeChange: overview.activeChange,
     spendingChangePercent: overview.change,
     spendingTrends: overview.history,

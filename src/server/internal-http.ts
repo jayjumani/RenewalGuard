@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { StaleSubscription } from "./subscriptions";
 
 const headers = { "Cache-Control": "private, no-store", Vary: "Authorization" };
 const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
@@ -39,25 +40,45 @@ function failure(status: number, code: string, message: string, extra: Record<st
 const notFound = () => failure(404, "NOT_FOUND", "Resource not found.");
 const invalid = () => failure(400, "INVALID_PARAMETERS", "Invalid request parameters.");
 
-export async function internalRead(
+export async function internalRequest(
   request: Request,
-  read: (params: Record<string, string>) => Promise<unknown>,
+  allowed: string[],
+  execute: (params: Record<string, string>, body: unknown) => Promise<unknown>,
 ) {
   try {
     if (process.env.NODE_ENV !== "development" || !isLocal(request)) return notFound();
     if (!authorized(request)) {
       return failure(401, "UNAUTHORIZED", "Bearer token required.", { "WWW-Authenticate": "Bearer" });
     }
-    if (request.method !== "GET") {
-      return failure(405, "METHOD_NOT_ALLOWED", "Only GET is supported.", { Allow: "GET" });
+    if (!allowed.includes(request.method)) {
+      return failure(405, "METHOD_NOT_ALLOWED", "Unsupported method.", { Allow: allowed.join(", ") });
     }
     const search = new URL(request.url).searchParams;
     const params = Object.fromEntries(search);
     if (Object.keys(params).length !== search.size) return invalid();
-    const data = await read(params);
+    let body: unknown;
+    if (request.method !== "GET") {
+      if (request.headers.get("x-renewalguard-approval") !== "confirmed") {
+        return failure(403, "APPROVAL_REQUIRED", "Explicit user approval required.");
+      }
+      if (search.size || request.headers.get("content-type")?.split(";")[0] !== "application/json") {
+        return invalid();
+      }
+      try {
+        const raw = await request.text();
+        if (raw.length > 32768 || raw.includes("\\u0000")) return invalid();
+        body = JSON.parse(raw);
+      } catch {
+        return invalid();
+      }
+    }
+    const data = await execute(params, body);
     if (data == null) return notFound();
     return Response.json({ ok: true, data }, { headers });
   } catch (error) {
+    if (error instanceof StaleSubscription) {
+      return failure(409, "STALE_SUBSCRIPTION", "Record changed. Read it again before approving.");
+    }
     if (error instanceof z.ZodError) return invalid();
     return failure(500, "INTERNAL_ERROR", "Unable to complete the request.");
   }

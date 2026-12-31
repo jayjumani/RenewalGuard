@@ -17,9 +17,9 @@ Open [RenewalGuard](http://127.0.0.1:3000). Press Command-K or Ctrl-K to search 
 
 When `DATABASE_URL` is unset, the server starts PGlite, an embedded PostgreSQL engine. The first request creates the schema and loads 34 sample subscriptions. The database persists in the ignored `.renewalguard/` directory. Run one server process per local data directory. Set `RENEWALGUARD_DATA_DIR` to a new empty directory to create another demo without changing the existing one.
 
-## Local read-only HTTP bridge
+## Local HTTP bridge and Codex
 
-Only the Next.js application opens `.renewalguard/`. A separate client such as a future MCP server should call the URLs below with the bridge token. Give it no database credentials, data directory or imports from `src/server`.
+Only the Next.js application opens `.renewalguard/`. The [local MCP server](mcp-server/index.ts) runs as a separate stdio process. It shares Zod validation contracts with the project. All data comes from the authenticated HTTP bridge. It has no database driver, persistent record cache or additional network listener.
 
 `npm run dev` listens on `127.0.0.1`. Keep it on loopback without a proxy or tunnel. The bridge rejects requests outside development and requires a dedicated server-side `RENEWALGUARD_BRIDGE_TOKEN`. For a fresh checkout, run this once before starting Next.js. It creates a private, Git-ignored file and refuses to overwrite an existing one.
 
@@ -27,7 +27,39 @@ Only the Next.js application opens `.renewalguard/`. A separate client such as a
 node -e 'require("node:fs").writeFileSync(".env.development.local", "RENEWALGUARD_BRIDGE_TOKEN=" + require("node:crypto").randomBytes(32).toString("hex") + "\n", { flag: "wx", mode: 0o600 })'
 ```
 
-If the file already exists, keep the existing token or add the missing variable with the output of `openssl rand -hex 32`. Keep the token out of URLs, logs and browser code. Send it in the `Authorization: Bearer <token>` header. To check the connection from another terminal in the project directory, run the following command.
+If the file already exists, keep the existing token or add the missing variable with the output of `openssl rand -hex 32`. Keep the token out of URLs, logs, browser code and Codex configuration. The server reads only `RENEWALGUARD_BRIDGE_TOKEN` from the environment or the ignored project file. Restart both processes after rotating it.
+
+### Configure and run
+
+From the repository root with the main npm dependencies installed, run these commands for a fresh installation. The MCP project uses the repository's TypeScript compiler and test runner.
+
+```sh
+npm --prefix mcp-server ci
+npm --prefix mcp-server run build
+codex mcp add renewalguard -- "$(command -v node)" "$PWD/mcp-server/dist/mcp-server/index.js"
+codex mcp get renewalguard
+```
+
+For daily use, start `npm run dev` once in the repository root and leave it running at `http://127.0.0.1:3000`. Start a fresh Codex session. Restart the desktop app if the tools are missing. Codex launches the MCP server automatically. Use `codex mcp get renewalguard` to check the saved paths, then ask Codex to use `get_dashboard_summary` to verify live access. For a manual stdio launch, use `npm --prefix mcp-server run --silent start`. It waits for MCP protocol messages. Rebuild after editing MCP or shared schema files and restart the client to load the changes. If the project or Node binary moves, update the absolute paths in the registration.
+
+### Tools and approvals
+
+| Tool | Purpose |
+| --- | --- |
+| `get_dashboard_summary` | Spending, 30-day renewal charges, review counts for all subscriptions and upcoming renewals |
+| `list_subscriptions` | Search, filter and paginate subscriptions with department names |
+| `get_subscription` | Full details for a UUID from the list |
+| `get_upcoming_renewals` | Dated charges and the review count for the requested window |
+| `get_departments` | Department IDs, active counts and spending |
+| `get_activity_history` | Timestamped snapshots and the actor recorded by the app |
+| `create_subscription` | Submit all subscription fields, including the department UUID, owner, currency, billing cycle and renewal date |
+| `update_subscription` | Supply a subscription UUID and a nonempty `changes` object with only the intended fields |
+
+Review the confirmation form in Codex before approving a write. Clarify missing details before calling either tool. Approval applies to one exact proposal for at most two minutes. The server rejects changes to the proposal, concurrent edits and reused approvals. Clients without confirmation support cannot complete a write. On success, the tool reads the record back and compares every field. If a request times out, look up the record and activity before trying again. Refresh an already open web page to see changes. The activity log uses the existing workspace profile.
+
+### HTTP contract
+
+The MCP process sends the `Authorization: Bearer <token>` header. To check the connection from another terminal in the project directory, run the following command.
 
 ```sh
 node --env-file=.env.development.local -e 'fetch("http://127.0.0.1:3000/api/internal/dashboard", { headers: { Authorization: "Bearer " + process.env.RENEWALGUARD_BRIDGE_TOKEN } }).then(r => r.json()).then(console.log)'
@@ -44,7 +76,9 @@ node --env-file=.env.development.local -e 'fetch("http://127.0.0.1:3000/api/inte
 
 Subscription filters combine using AND. Use `search` for case-insensitive literal matches in either name or vendor, or `name` and `vendor` to narrow each field. Use `department` for the exact department name ignoring case, or `departmentId` for its UUID. Valid `status` values are `Active`, `Trial`, `Paused` and `Cancelled`. Valid `decision` values are `Keep`, `Review` and `Cancel`. Set `sortBy` to `name` (default) or `renewalDate` and `sortOrder` to `asc` (default) or `desc`. Pages start at 1. The default `pageSize` is 25 with a maximum of 100.
 
-Responses use `{"ok":true,"data":...}` for success and `{"ok":false,"error":{"code":"...","message":"..."}}` for errors. Invalid, repeated or unknown parameters return 400. Missing or invalid credentials return 401. Disabled or missing resources return 404. Unsupported methods return 405. Internal failures return a generic 500.
+The only write routes are `POST /api/internal/subscriptions` for new records and `PATCH /api/internal/subscriptions/{id}` for partial changes with the expected original values. The MCP client supplies JSON and a confirmation header after approval. The bridge trusts authenticated local callers to collect consent. Anyone with the token could call these routes directly, so keep the token private. There is no delete route or delete tool.
+
+Responses use `{"ok":true,"data":...}` for success and `{"ok":false,"error":{"code":"...","message":"..."}}` for errors. Invalid parameters return 400. Invalid credentials return 401. Missing write confirmation returns 403. Disabled or missing resources return 404. Unsupported methods return 405. Stale updates return 409. Internal failures return a generic 500.
 
 ## Connect Supabase PostgreSQL
 
@@ -74,6 +108,9 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
+npm --prefix mcp-server run typecheck
+npm --prefix mcp-server test
+npm --prefix mcp-server run build
 ```
 
 Tests use temporary directories or in-memory PGlite instances and ignore the configured database URL. They check the seed, persistence across database restarts, CRUD, reporting, filtering, date boundaries and authenticated HTTP access.
