@@ -1,98 +1,90 @@
 # RenewalGuard
 
-**Track software subscriptions, keep recurring costs visible, and stay ahead of renewals.**
+**A simple way to track software subscriptions, recurring spend and upcoming renewals — with an AI assistant that can manage the data through MCP.**
 
 <p align="center">
   <a href="https://renewalguard-gamma.vercel.app/"><strong>Live Dashboard</strong></a>
   &nbsp; · &nbsp;
-  <a href="https://renewalguard-gamma.vercel.app/api/mcp"><strong>MCP Server</strong></a>
+  <a href="https://renewalguard-gamma.vercel.app/api/mcp"><strong>MCP Endpoint</strong></a>
   &nbsp; · &nbsp;
-  <a href="https://github.com/jayjumani/RenewalGuard"><strong>Source Code</strong></a>
+  <a href="https://github.com/jayjumani/RenewalGuard"><strong>GitHub Repository</strong></a>
 </p>
 
 ## The problem
 
-Businesses rely on multiple software subscriptions, but their prices, owners and renewal dates are often scattered across different tools and spreadsheets. It is easy to miss a renewal or lose track of recurring spend.
+Software subscriptions are easy to lose track of. Their costs, owners and renewal dates often sit in different places, making it difficult to see total spend or act before a renewal.
 
 ## The solution
 
-RenewalGuard brings subscriptions into one dashboard. You can monitor spending, upcoming renewals and decisions, then manage subscription records either in the dashboard or by asking an AI assistant connected through MCP.
+RenewalGuard puts subscription details, spending and renewal decisions in one dashboard. You can manage records directly in the UI or ask Codex or Claude to read and change them through the MCP server.
 
-The MCP server lets Codex or Claude work with the dashboard data using the AI access you already have through your assistant subscription. **RenewalGuard does not need a separate OpenAI or Anthropic API key, and you do not need to pay for an additional model API integration to use these MCP actions.** The assistant handles the language understanding; MCP securely connects it to RenewalGuard's tools and database. Your normal assistant plan's usage limits still apply.
+The MCP approach avoids adding a separate OpenAI or Anthropic API integration just to interpret requests and operate the dashboard. Your AI assistant uses the subscription you already have with Codex or Claude; MCP provides the connection to RenewalGuard's tools and shared database. This avoids a separate model API key and its additional per-call billing for these assistant interactions (your assistant plan's own limits still apply).
 
-## How it works
+## Architecture
 
 ```
 You → Codex / Claude
           │
-          │  MCP (Streamable HTTP)
           ▼
-   RenewalGuard API
+  RenewalGuard MCP (HTTP)
           │
           ▼
-    Supabase Database
+    RenewalGuard API
           │
           ▼
-    Live Dashboard
+   Shared Supabase DB
+       ↙       ↘
+ Dashboard   MCP actions
 ```
 
-The dashboard and MCP server use the same database, so changes made through an MCP client appear in the dashboard.
+Changes made through MCP are stored in the same database used by the dashboard, so the UI reflects those changes.
 
-## Open the project
+## Dashboard
 
-- **Dashboard:** https://renewalguard-gamma.vercel.app/
-- **MCP endpoint:** https://renewalguard-gamma.vercel.app/api/mcp
+### Overview
 
-## Connect from Codex or Claude
+![RenewalGuard dashboard overview](screenshots/dashboard.webp)
 
-Create a new remote/custom MCP server with these details:
+### Add a subscription
 
-| Field | Value |
+The form includes the subscription name, vendor, category, department, owner, amount, currency, billing cycle, renewal date, status, decision and optional notes.
+
+![Add subscription form](screenshots/add-subscription.webp)
+
+### All subscriptions
+
+![RenewalGuard subscriptions table](screenshots/subscriptions.webp)
+
+## Connect Codex or Claude
+
+Add a new remote/custom MCP server using:
+
+| Setting | Value |
 | --- | --- |
-| Name | `renewalguard` (or any name you prefer) |
-| Connection type | `Streamable HTTP` |
+| Name | `renewalguard` |
+| Type | `Streamable HTTP` |
 | URL | `https://renewalguard-gamma.vercel.app/api/mcp` |
 
-For a manual header-based setup, add:
+Authenticate using the private MCP token provided by the project owner. If your client has a **Bearer token env var** field, enter the environment-variable name configured in your client. If it asks for a header instead, use:
 
-| Header field | Enter |
+| Header field | Value |
 | --- | --- |
 | Key | `Authorization` |
 | Value | `Bearer YOUR_MCP_TOKEN` |
 
-Replace `YOUR_MCP_TOKEN` with the private token supplied by the project owner. There must be one space between `Bearer` and the token. **Do not include the token in this README, commit it to GitHub, or share it publicly.**
-
-If your MCP client provides a **Bearer token env var** field instead of a Headers section, enter the name of an environment variable that contains the token (not the token itself). Follow that client's instructions for setting the environment variable.
+Replace `YOUR_MCP_TOKEN` with the token you were given. Keep the word `Bearer`, add one space, then paste the token. Do not include quotation marks. The token is intentionally not published in this repository.
 
 ## Try it
 
-After connecting and enabling the server, try these prompts:
+After enabling the MCP server, try these prompts in Codex or Claude:
 
-```text
-Show me the subscription overview and upcoming renewals.
-```
+- “Show me the subscription overview and upcoming renewals.”
+- “Find the Slack subscription and show its details.”
+- “Create a test subscription named MCP Demo with a monthly cost of 25 USD and a renewal date of 15 February 2027.”
+- “Find MCP Demo and update its monthly cost to 30 USD.”
 
-```text
-Add a test subscription named "MCP Demo Test" with a monthly
-amount of 25 USD and a renewal date of 15 February 2027.
-```
-
-```text
-Find "MCP Demo Test" and update its amount to 30 USD.
-```
-
-Then refresh the dashboard to see the shared data. Use a clearly labelled test record when trying write actions.
-
-## What you can do
-
-- View dashboard totals and upcoming renewals.
-- Search and inspect subscription records.
-- Create and update subscriptions through MCP.
-- Create, edit and delete subscriptions directly in the dashboard.
-- Review subscription activity in the dashboard.
-
-**Note:** MCP currently provides read, create and update tools. Deletion is available directly from the dashboard.
+Refresh the dashboard to see the shared data. Use test records when trying write actions.
 
 ---
 
-*The MCP access token is private and is shared separately by the project owner.*
+**Note:** MCP supports reading, creating and updating subscription records. Deletion can be performed from the dashboard.
