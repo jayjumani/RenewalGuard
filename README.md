@@ -6,7 +6,7 @@ RenewalGuard is a single-workspace Next.js App Router application. It uses TypeS
 
 ## Run the local demo
 
-Use Node 20.20 or newer and npm. From the repository root, run the following commands.
+Use Node 20.20 or newer and npm. Configure [Supabase](#connect-supabase-postgresql) in the ignored `.env.local` file before starting. If the database is already populated, skip provisioning and seeding. From the repository root, run the following commands.
 
 ```sh
 npm ci
@@ -15,7 +15,7 @@ npm run dev
 
 Open [RenewalGuard](http://127.0.0.1:3000). Press Command-K or Ctrl-K to search across subscriptions. Use the subscription name or the row menu to view, edit, or delete a record.
 
-When `DATABASE_URL` is unset, the server starts PGlite, an embedded PostgreSQL engine. The first request creates the schema and loads 34 sample subscriptions. The database persists in the ignored `.renewalguard/` directory. Run one server process per local data directory. Set `RENEWALGUARD_DATA_DIR` to a new empty directory to create another demo without changing the existing one.
+The default demo uses `DATABASE_URL`. A missing or invalid connection stops database requests. To opt into PGlite, omit `DATABASE_URL` entirely and explicitly set `RENEWALGUARD_DATA_DIR` to a local directory. Use one server per directory. A new directory gets the schema and 34 sample subscriptions on first use.
 
 ## Local HTTP bridge and Codex
 
@@ -85,9 +85,16 @@ Responses use `{"ok":true,"data":...}` for success and `{"ok":false,"error":{"co
 1. Run [the migration](supabase/migrations/001_renewalguard.sql) once in a new Supabase project's SQL editor. It creates the four tables, the audit trigger, five departments, and the initial workspace profile.
 2. If you want sample subscriptions in that new workspace, run [the seed](supabase/seed.sql) once. It generates dates relative to the time it runs.
 3. Copy [.env.example](.env.example) to `.env.local`. Set the server-only `DATABASE_URL` to your project's PostgreSQL connection string. The server supports direct connections and transaction pooling. Use the database credentials for the trusted backend and percent-encode special characters in the password.
-4. Restart the application and update the example workspace and administrator in Settings. Local records stay in the local database.
+4. Restart the application. The server bundles the [public Supabase CA](src/server/supabase-ca.ts) and verifies the certificate and hostname. For another PostgreSQL host with a custom CA, set `NODE_EXTRA_CA_CERTS` to the path of its trusted PEM file.
 
-**Access model.** This first version has one shared profile and no sign-in or tenant isolation. Keep it private. Anyone who can reach the application can read and change the workspace. Row-level security is enabled with no public client policies. The trusted database role used by the server needs access to the tables. Add authentication and workspace authorization before sharing a deployment.
+## Vercel dashboard
+
+- Use the repository root, the Next.js preset, Node.js 24.x, `npm ci` and `npm run build`. The populated project needs no migration or seed step.
+- Set only `DATABASE_URL` as a server-side Production secret. Use the Supabase transaction pooler on port 6543 with `?sslmode=verify-full`. Never prefix it with `NEXT_PUBLIC_`. Use a separate database for previews if needed.
+- Leave `NODE_EXTRA_CA_CERTS`, `RENEWALGUARD_DATA_DIR` and `RENEWALGUARD_BRIDGE_TOKEN` unset on Vercel. The internal MCP bridge is disabled in production.
+- Restrict every URL, including the production domain, before sharing. [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection) requires **All Deployments** for that coverage. Standard Protection leaves production domains public.
+
+**Access model.** The dashboard has one shared profile and no user sessions. The sidebar cookie stores a display preference. Anyone with dashboard access can read the workspace and invoke Server Actions to create, edit or delete subscriptions and change the profile. Database RLS and the local MCP token do not authorize dashboard users.
 
 ## Implementation
 

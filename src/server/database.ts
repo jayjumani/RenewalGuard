@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import postgres from "postgres";
+import { supabaseRootCA } from "./supabase-ca";
 
 type Param = string | number;
 type Database = {
@@ -9,17 +10,36 @@ type Database = {
 };
 
 async function openDatabase(): Promise<Database> {
-  if (process.env.DATABASE_URL) {
-    // Supabase's transaction pooler requires prepared statements to be disabled.
-    const sql = postgres(process.env.DATABASE_URL, { prepare: false, max: 5 });
+  const url = process.env.DATABASE_URL?.trim();
+  if (url !== undefined) {
+    if (!URL.canParse(url) || !/^postgres(ql)?:\/\//i.test(url) || !new URL(url).hostname) {
+      throw new Error("A valid PostgreSQL DATABASE_URL is required.");
+    }
+    const host = new URL(url).hostname;
+    const pooler = host.endsWith(".pooler.supabase.com");
+    // Bundle the public CA so Supabase works without a machine-specific path.
+    const caFile = process.env.NODE_EXTRA_CA_CERTS;
+    const ca = pooler || host.endsWith(".supabase.co")
+      ? supabaseRootCA
+      : caFile && (await readFile(caFile, "utf8"));
+    const sql = postgres(url, {
+      // The shared transaction pooler cannot prepare or pipeline statements.
+      prepare: false,
+      ...(pooler && { max_pipeline: 0 }),
+      max: 5,
+      ...(ca && { ssl: { ca, rejectUnauthorized: true } }),
+    });
     return {
       query: async <T>(statement: string, params: Param[] = []) =>
         Array.from(await sql.unsafe(statement, params)) as T[],
       close: () => sql.end(),
     };
   }
+  // Embedded storage is opt-in. Never initialize it on a missing demo secret.
+  const dataDir = process.env.RENEWALGUARD_DATA_DIR?.trim();
+  if (!dataDir) throw new Error("DATABASE_URL is required. No local database was selected.");
   const { PGlite } = await import("@electric-sql/pglite");
-  const db = new PGlite(process.env.RENEWALGUARD_DATA_DIR || join(process.cwd(), ".renewalguard"));
+  const db = new PGlite(dataDir);
   const existing = await db.query(
     "select 1 from information_schema.tables where table_schema='public' and table_name='subscriptions'",
   );
