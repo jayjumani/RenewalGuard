@@ -8,7 +8,7 @@ import { approvalFlow } from "./approval";
 import { z } from "zod";
 import { subscriptionFilters } from "../src/server/filters";
 import { bridgeFields, changes } from "../src/lib/bridge-input";
-import { Bridge, BridgeError } from "./bridge";
+import { BridgeError, type ToolBackend } from "./backend";
 import { dashboard, page, detail, renewals, departments, activity } from "./contracts";
 
 async function result(
@@ -24,8 +24,7 @@ async function result(
   }
 }
 
-export function buildServer(api: Bridge) {
-  const { verify, confirm } = approvalFlow();
+export function buildServer(api: ToolBackend, { verify, confirm } = approvalFlow()) {
   const server = new McpServer(
     { name: "renewalguard", version: "1.0.0" },
     {
@@ -152,7 +151,7 @@ export function buildServer(api: Bridge) {
     (input, ctx) =>
       result(async () => {
         const department = (await api.departmentNames())(input.departmentId);
-        const prompt = confirm(
+        const prompt = await confirm(
           ctx,
           "Create this subscription? Review all values before approving.\n" +
             JSON.stringify({ ...input, department }, null, 2),
@@ -183,7 +182,7 @@ export function buildServer(api: Bridge) {
           .filter((k) => expected[k] !== input[k])
           .map((k) => ({ field: k, from: expected[k], to: input[k] }));
         if (!diff.length) throw new BridgeError("No changes requested. No write sent.");
-        const prompt = confirm(
+        const prompt = await confirm(
           ctx,
           "Update this subscription? Review the exact changes.\n" +
             JSON.stringify(

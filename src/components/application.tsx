@@ -122,6 +122,23 @@ export function Application({
     overview: { renewals },
   } = data;
   const router = useRouter();
+  // Pick up writes from MCP and other tabs without disturbing an open form.
+  useEffect(() => {
+    if ((editor && editor.mode !== "view") || section === "settings") return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") router.refresh();
+    };
+    const interval = window.setInterval(refresh, 3000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [editor, router, section]);
+  const viewed = editor?.mode === "view"
+    ? data.subscriptions.find((item) => item.id === editor.item.id)
+    : undefined;
+  const dialog = editor?.mode === "view" ? viewed && { ...editor, item: viewed } : editor;
   const view = (item: Subscription) => {
     setSearch(false);
     setEditor({ mode: "view", item });
@@ -339,7 +356,7 @@ export function Application({
         </main>
       </div>
       {search && <GlobalSearch data={data} close={() => setSearch(false)} view={view} />}
-      {editor && <SubscriptionDialog state={editor} change={setEditor} data={data} />}
+      {dialog && <SubscriptionDialog state={dialog} change={setEditor} data={data} />}
     </div>
   );
 }

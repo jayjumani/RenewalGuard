@@ -4,6 +4,8 @@ Take control of every recurring business expense.
 
 RenewalGuard is a single-workspace Next.js App Router application. It uses TypeScript, Tailwind CSS, shadcn/ui, Lucide React, Recharts, and PostgreSQL.
 
+The [hosted dashboard](https://renewalguard-gamma.vercel.app/) and authenticated Streamable HTTP endpoint at `https://renewalguard-gamma.vercel.app/api/mcp` share the same Supabase database. See the [remote MCP guide](docs/remote-mcp.md) for deployment, Claude Code and Codex. The local STDIO integration below remains available independently.
+
 ## Run the local demo
 
 Use Node 20.20 or newer and npm. Configure [Supabase](#connect-supabase-postgresql) in the ignored `.env.local` file before starting. If the database is already populated, skip provisioning and seeding. From the repository root, run the following commands.
@@ -55,9 +57,9 @@ For daily use, start `npm run dev` once in the repository root and leave it runn
 | `create_subscription` | Submit all subscription fields, including the department UUID, owner, currency, billing cycle and renewal date |
 | `update_subscription` | Supply a subscription UUID and a nonempty `changes` object with only the intended fields |
 
-Review the confirmation form in Codex before approving a write. Clarify missing details before calling either tool. Approval applies to one exact proposal for at most two minutes. The server rejects changes to the proposal, concurrent edits and reused approvals. Clients without confirmation support cannot complete a write. On success, the tool reads the record back and compares every field. If a request times out, look up the record and activity before trying again. Refresh an already open web page to see changes. The activity log uses the existing workspace profile.
+Review the confirmation form before approving a write. Clarify missing details before calling either tool. Approval applies to one exact proposal for at most two minutes. The server rejects changes to the proposal, concurrent edits and reused approvals. Clients without confirmation support cannot complete a write. On success, the tool reads the record back and compares every field. If a request times out, look up the record and activity before trying again. Visible dashboard tabs refresh automatically. The activity log uses the existing workspace profile.
 
-### HTTP contract
+### Local bridge HTTP contract
 
 The MCP process sends the `Authorization: Bearer <token>` header. To check the connection from another terminal in the project directory, run the following command.
 
@@ -87,12 +89,12 @@ Responses use `{"ok":true,"data":...}` for success and `{"ok":false,"error":{"co
 3. Copy [.env.example](.env.example) to `.env.local`. Set the server-only `DATABASE_URL` to your project's PostgreSQL connection string. The server supports direct connections and transaction pooling. Use the database credentials for the trusted backend and percent-encode special characters in the password.
 4. Restart the application. The server bundles the [public Supabase CA](src/server/supabase-ca.ts) and verifies the certificate and hostname. For another PostgreSQL host with a custom CA, set `NODE_EXTRA_CA_CERTS` to the path of its trusted PEM file.
 
-## Vercel dashboard
+## Vercel dashboard and remote MCP
 
-- Use the repository root, the Next.js preset, Node.js 24.x, `npm ci` and `npm run build`. The populated project needs no migration or seed step.
-- Set only `DATABASE_URL` as a server-side Production secret. Use the Supabase transaction pooler on port 6543 with `?sslmode=verify-full`. Never prefix it with `NEXT_PUBLIC_`. Use a separate database for previews if needed.
+- Use the repository root and the Next.js preset. Follow [deployment steps](docs/remote-mcp.md#deploy-on-vercel) for the one-time private approval table. Never rerun the original schema or seed against a populated project.
+- Set `DATABASE_URL` and `RENEWALGUARD_MCP_TOKEN` as server-side Production secrets. Use the Supabase transaction pooler on port 6543 with `?sslmode=verify-full`. Never prefix either secret with `NEXT_PUBLIC_`. Use a separate database for previews if needed.
 - Leave `NODE_EXTRA_CA_CERTS`, `RENEWALGUARD_DATA_DIR` and `RENEWALGUARD_BRIDGE_TOKEN` unset on Vercel. The internal MCP bridge is disabled in production.
-- Restrict every URL, including the production domain, before sharing. [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection) requires **All Deployments** for that coverage. Standard Protection leaves production domains public.
+- Use only demo data on public deployments. Before handling private data, protect the dashboard and Server Actions. If using [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection) on the entire deployment, account for MCP clients needing to pass that check as well.
 
 **Access model.** The dashboard has one shared profile and no user sessions. The sidebar cookie stores a display preference. Anyone with dashboard access can read the workspace and invoke Server Actions to create, edit or delete subscriptions and change the profile. Database RLS and the local MCP token do not authorize dashboard users.
 

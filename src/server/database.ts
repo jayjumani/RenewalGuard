@@ -26,7 +26,9 @@ async function openDatabase(): Promise<Database> {
       // The shared transaction pooler cannot prepare or pipeline statements.
       prepare: false,
       ...(pooler && { max_pipeline: 0 }),
-      max: 5,
+      max: 3,
+      idle_timeout: 15,
+      connect_timeout: 10,
       ...(ca && { ssl: { ca, rejectUnauthorized: true } }),
     });
     return {
@@ -35,7 +37,10 @@ async function openDatabase(): Promise<Database> {
       close: () => sql.end(),
     };
   }
-  // Embedded storage is opt-in. Never initialize it on a missing demo secret.
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Production requires DATABASE_URL.");
+  }
+  // Embedded storage is opt-in for local development and isolated tests.
   const dataDir = process.env.RENEWALGUARD_DATA_DIR?.trim();
   if (!dataDir) throw new Error("DATABASE_URL is required. No local database was selected.");
   const { PGlite } = await import("@electric-sql/pglite");
