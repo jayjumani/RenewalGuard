@@ -2,9 +2,146 @@
 
 Take control of every recurring business expense.
 
+RenewalGuard is a single-workspace subscription and recurring-expense management dashboard. It helps a team see what it spends, what renews next, and which subscriptions need a decision. It combines a live web dashboard with an authenticated Model Context Protocol (MCP) server, so an AI client such as Codex or Claude can read and update the same PostgreSQL-backed records.
+
+## Live demo
+
+| Resource | Link |
+| --- | --- |
+| **Dashboard** | [Open RenewalGuard](https://renewalguard-gamma.vercel.app/) |
+| **Remote MCP endpoint** | `https://renewalguard-gamma.vercel.app/api/mcp` |
+| **Remote MCP setup guide** | [docs/remote-mcp.md](docs/remote-mcp.md) |
+
+The dashboard and remote MCP endpoint use the same Supabase PostgreSQL database. The MCP endpoint is an authenticated protocol endpoint, not a normal webpage: opening it directly in a browser without credentials is expected to return `401 Unauthorized`; an authenticated browser GET may return `405 Method Not Allowed` because MCP requests use POST. These responses do not, by themselves, indicate that the service is down.
+
+> **Security — never publish the bearer token.** The MCP token grants access to the hosted MCP tools and can authorize changes to shared demo data. Do not put its value in this README, screenshots, GitHub issues, source code, URLs, logs, or public chat messages. Share it only privately with trusted evaluators, or issue a separate token per evaluator if the deployment is extended to support that. The public repository contains the endpoint URL and setup instructions, not credentials. If a token has been exposed, rotate it in Vercel and update every authorized client.
+
+## Problem statement
+
+Businesses accumulate recurring subscriptions across productivity, design, engineering, sales, cloud and other tools. Subscription information becomes scattered across invoices, vendor portals, spreadsheets and messages. This makes it difficult to answer basic operational questions:
+
+- How much are we spending each month and year?
+- Which renewals are coming up, and what will they cost?
+- Which subscriptions should be kept, reviewed or cancelled?
+- Who owns a subscription and which department pays for it?
+- What changed, when did it change, and what was the previous state?
+
+A static spreadsheet or a chatbot that only gives advice does not solve the operational problem. Teams need a shared source of truth, a usable dashboard, validated record changes and an activity trail.
+
+## Solution
+
+RenewalGuard provides a shared subscription workspace with:
+
+- A dashboard for recurring spend, subscription status, upcoming renewals and review workload.
+- Searchable subscription records with vendor, owner, department, billing cycle, currency, amount, renewal date, status and decision.
+- Department-level spending and reporting views.
+- Activity history for tracking record changes.
+- An authenticated remote MCP interface that lets supported AI clients retrieve data and submit validated create/update operations against the same database.
+- Human approval for MCP writes, with the proposed record and changes shown to the user before they are committed.
+
+The web dashboard also supports direct record management, including deletion. The current MCP toolset supports reading, creating and updating subscriptions; **it does not currently expose a delete tool**. Do not describe MCP deletion as supported until a delete tool is implemented and tested.
+
+## Architecture and AI API costs
+
+The hosted architecture has three main parts:
+
+1. **Dashboard:** the Next.js application deployed on Vercel.
+2. **MCP server:** the Streamable HTTP endpoint at `/api/mcp`, deployed with the same Next.js application.
+3. **Database:** Supabase PostgreSQL, reached by the server through the transaction pooler.
+
+Codex or Claude connects to the remote MCP endpoint over HTTPS. The AI client discovers the MCP tools and calls them to read or change RenewalGuard records. The MCP server validates requests and uses the application's server-side data services; it does not need an OpenAI API key or a separate model API call to perform these database operations.
+
+This means an evaluator can use a supported Codex or Claude plan as their AI client rather than configuring a separate OpenAI/Anthropic API key for RenewalGuard. **The AI client's subscription and usage limits still apply**, and MCP access itself does not provide a free AI model. Database hosting and Vercel usage may also have their own limits or costs. RenewalGuard does not promise unlimited AI usage.
+
+The local STDIO MCP integration is a separate development path. The hosted MCP endpoint does not call the localhost bridge and does not require the evaluator to clone the repository, install Node.js, or run a local server.
+
+## Connect to the hosted MCP
+
+You need:
+- The dashboard URL above, if you also want to view the records in a browser.
+- The remote MCP endpoint above.
+- A valid bearer token supplied privately by the project owner.
+
+Do not use the local `renewalguard` STDIO configuration when testing the hosted service. Register a separate remote server such as `renewalguard-live`.
+
+### ChatGPT desktop custom MCP
+
+1. Open **Settings → Plugins → MCPs → Add → Connect to a custom MCP**.
+2. Set the name to `renewalguard-live`.
+3. Select **Streamable HTTP**.
+4. Set the URL to `https://renewalguard-gamma.vercel.app/api/mcp`.
+5. Put the privately supplied token in the **Bearer token env var** field only if you have configured that environment variable in the ChatGPT app's process environment. Otherwise leave that field empty and add a header:
+   - Key: `Authorization`
+   - Value: `Bearer <YOUR_PRIVATE_TOKEN>`
+6. Save and enable the connection. Confirm that the eight tools are discovered.
+
+Never include the literal token in a public README or screenshot. If the client UI stores the header value, protect access to that client profile and rotate the token if it is exposed.
+
+### Codex CLI
+
+Set `RENEWALGUARD_MCP_TOKEN` in the environment that launches Codex, then register the remote endpoint:
+
+```sh
+codex mcp add renewalguard_remote --url https://renewalguard-gamma.vercel.app/api/mcp --bearer-token-env-var RENEWALGUARD_MCP_TOKEN
+codex mcp get renewalguard_remote
+```
+
+Start Codex from a shell where the variable is available. For a desktop client, ensure the app process inherits the variable. In Codex, use `/mcp` to verify discovery.
+
+### Claude Code
+
+Set `RENEWALGUARD_MCP_TOKEN` in the environment that launches Claude Code, then add this entry to the trusted project's `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "renewalguard_remote": {
+      "type": "http",
+      "url": "https://renewalguard-gamma.vercel.app/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ${RENEWALGUARD_MCP_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+Approve the connection and use `/mcp` to verify the server and tools. For detailed deployment, approval and troubleshooting notes, see [the remote MCP guide](docs/remote-mcp.md).
+
+### Verify the connection safely
+
+Start with a read-only prompt:
+
+```text
+Use renewalguard-live only. Call get_dashboard_summary and list_subscriptions.
+Do not use a local MCP server and do not create, update or delete records.
+Report whether the calls succeeded and summarize the returned data.
+```
+
+Then compare the result with the live dashboard. The server should expose these eight tools:
+
+| Tool | Purpose |
+| --- | --- |
+| `get_dashboard_summary` | Spending, 30-day renewal charges and review counts |
+| `list_subscriptions` | Search, filter and paginate subscriptions |
+| `get_subscription` | Retrieve full details for one subscription UUID |
+| `get_upcoming_renewals` | Retrieve dated charges for a requested window |
+| `get_departments` | Department IDs, active counts and spending |
+| `get_activity_history` | Retrieve timestamped activity snapshots |
+| `create_subscription` | Create a subscription after explicit approval |
+| `update_subscription` | Update selected fields after explicit approval |
+
+For a write test, use a clearly labelled test record, inspect the approval proposal, and verify the result on the dashboard. The MCP server does not currently provide a delete tool; delete a test record from the dashboard if cleanup is needed. Do not enable automatic approval.
+
+## Demo screenshots
+
+Screenshots of the live dashboard can be added here as the project is documented. Before committing screenshots, check that they do not reveal bearer tokens, database credentials, private customer data or other secrets.
+
+---
+
 RenewalGuard is a single-workspace Next.js App Router application. It uses TypeScript, Tailwind CSS, shadcn/ui, Lucide React, Recharts, and PostgreSQL.
 
-The [hosted dashboard](https://renewalguard-gamma.vercel.app/) and authenticated Streamable HTTP endpoint at `https://renewalguard-gamma.vercel.app/api/mcp` share the same Supabase database. See the [remote MCP guide](docs/remote-mcp.md) for deployment, Claude Code and Codex. The local STDIO integration below remains available independently.
+The hosted dashboard and authenticated remote MCP endpoint are documented above. The local STDIO integration below remains available independently for development.
 
 ## Run the local demo
 
