@@ -3,7 +3,7 @@ import { join } from "node:path";
 import postgres from "postgres";
 import { supabaseRootCA } from "./supabase-ca";
 
-type Param = string | number;
+type Param = string | number | boolean;
 type Database = {
   query: <T>(statement: string, params?: Param[]) => Promise<T[]>;
   close: () => Promise<void>;

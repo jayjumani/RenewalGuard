@@ -168,35 +168,39 @@ test("new HTTP instances preserve one-use approvals, bind amounts, read back bot
   assert.equal((await listSubscriptions()).length, 35);
 });
 
-test(
-  "2025 streaming client answers an explicit form over a second POST",
-  { timeout: 15000 },
-  async () => {
-    const res = await send("tools/call", {
-      name: "create_subscription",
-      arguments: { ...fixture, name: "Legacy" },
-    });
-    assert.match(res.headers.get("content-type") ?? "", /text\/event-stream/);
-    const reader = res.body!.getReader();
-    const next = async () => {
-      const chunk = await reader.read();
-      return JSON.parse(new TextDecoder().decode(chunk.value).split("data: ")[1].trim());
-    };
-    const form = await next();
-    assert.equal(form.method, "elicitation/create");
-    assert.match(form.params.message, /Legacy/);
-    assert.equal((await listSubscriptions({ name: "Legacy" })).total, 0);
-    const response = {
-      jsonrpc: "2.0",
-      id: form.id,
-      result: { action: "accept", content: { approved: true } },
-    };
-    assert.equal((await post({ ...response, id: randomUUID() })).status, 404);
-    assert.equal((await post(response)).status, 202);
-    assert.equal((await post(response)).status, 404);
-    const result = await next();
-    assert.equal(result.result.structuredContent.verified, true);
-    assert.equal((await listSubscriptions({ name: "Legacy" })).total, 1);
-    await reader.cancel();
-  }
-);
+for (const approved of [false, true]) {
+  test(
+    `2025 streaming confirmation with approved=${approved} over a second POST`,
+    { timeout: 15000 },
+    async () => {
+      const name = approved ? "Legacy accepted" : "Legacy declined";
+      const res = await send("tools/call", {
+        name: "create_subscription",
+        arguments: { ...fixture, name },
+      });
+      assert.match(res.headers.get("content-type") ?? "", /text\/event-stream/);
+      const reader = res.body!.getReader();
+      const next = async () => {
+        const chunk = await reader.read();
+        return JSON.parse(new TextDecoder().decode(chunk.value).split("data: ")[1].trim());
+      };
+      const form = await next();
+      assert.equal(form.method, "elicitation/create");
+      assert.match(form.params.message, /Legacy/);
+      assert.equal((await listSubscriptions({ name })).total, 0);
+      const response = {
+        jsonrpc: "2.0",
+        id: form.id,
+        result: { action: "accept", content: { approved } },
+      };
+      assert.equal((await post({ ...response, id: randomUUID() })).status, 404);
+      assert.equal((await post(response)).status, 202);
+      assert.equal((await post(response)).status, 404);
+      const result = await next();
+      if (approved) assert.equal(result.result.structuredContent.verified, true);
+      else assert.equal(result.result.isError, true);
+      assert.equal((await listSubscriptions({ name })).total, approved ? 1 : 0);
+      await reader.cancel();
+    }
+  );
+}

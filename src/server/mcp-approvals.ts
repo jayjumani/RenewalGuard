@@ -33,7 +33,8 @@ export async function answerForm(id: string, accepted: boolean) {
   const rows = await query(
     `update renewalguard_mcp.approvals set accepted=$2::boolean
      where id=$1 and kind='form' and accepted is null and expires_at > now() returning id`,
-    [id, String(accepted)]
+    // Postgres.js encodes only the boolean true as true for a bool parameter.
+    [id, accepted]
   );
   return rows.length === 1;
 }
